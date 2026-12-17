@@ -1,0 +1,16 @@
+# Whitelist: only the original code and docs are tracked.
+# Game assets in this project come from a commercial game and must never be committed.
+/*
+!/.gitignore
+!/README.md
+!/PROGRESS.md
+!/Assets/
+/Assets/*
+!/Assets/GP90/
+/Assets/GP90/*
+!/Assets/GP90/*.cs
+!/Assets/GP90/*.cs.meta
+!/Assets/GP90/Editor/
+/Assets/GP90/Editor/*
+!/Assets/GP90/Editor/*.cs
+!/Assets/GP90/Editor/*.cs.meta
