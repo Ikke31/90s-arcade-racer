@@ -45,6 +45,8 @@ namespace GP90
         private float _endStateSince = -1f;
         private string _resultText = "";
         private string _trackProblem = "";
+        private PlayMakerFSM _pauseMenu;
+        private bool _pauseQuitPatched;
 
         // --- hot lap ---
         private int _lastLapCount;
@@ -80,6 +82,7 @@ namespace GP90
             var go = new GameObject("GP90Game");
             DontDestroyOnLoad(go);
             _instance = go.AddComponent<GP90Game>();
+            go.AddComponent<GP90TuningPanel>();
         }
 
         private static void OnSceneLoadedStatic(Scene scene, LoadSceneMode loadMode)
@@ -105,6 +108,8 @@ namespace GP90
             _reverse = PlayerPrefs.GetInt("GP90.reverse", 0) == 1;
             _car = Mathf.Clamp(PlayerPrefs.GetInt("GP90.car", 0), 0, GP90Tracks.Cars.Length - 1);
         }
+
+        public static bool InRace { get { return _instance != null && (_instance._phase == Phase.Starting || _instance._phase == Phase.Racing); } }
 
         private static TrackDef Track { get { return GP90Tracks.All[_track]; } }
         private static CarDef Car { get { return GP90Tracks.Cars[_car]; } }
@@ -136,6 +141,8 @@ namespace GP90
             _timerFsm = FindFsm(scene, "timer countdown", "GameManager");
             _pressStart = FindObject(scene, "press_start_canvas");
             _timerHud = FindObject(scene, "timer", "in_game");
+            _pauseMenu = FindFsm(scene, "continue", "PAUSE");
+            _pauseQuitPatched = false;
 
             _loadedReverse = _reverse;
             _loadedTrack = _track;
@@ -150,6 +157,7 @@ namespace GP90
                 if (_reverse) ReverseTrack(splines, main, car);
             }
             if (Car.Prefab != null && car != null) SwapCarBody(car);
+            if (car != null) GP90Car.Attach(car);
         }
 
         // ------------------------------------------------------------------ scene setup
@@ -396,6 +404,7 @@ namespace GP90
                 if (root != null)
                     foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true))
                         if (r is MeshRenderer || r is SkinnedMeshRenderer) r.enabled = false;
+            GP90WheelRig.Rig(body, pivot, car.transform);
         }
 
         // ------------------------------------------------------------------ flow
@@ -403,6 +412,7 @@ namespace GP90
         private void Update()
         {
             if (_raceManager == null) return;
+            if (HandlePauseQuit()) return;
             string state = _raceManager.ActiveStateName;
 
             switch (_phase)
@@ -424,7 +434,7 @@ namespace GP90
                         _lastLapCount = GetGlobalInt("AB_lap_count");
                     }
                     if (_phase == Phase.Racing && _mode == GameMode.HotLap) UpdateHotLap();
-                    if (Input.GetKeyDown(KeyCode.Escape)) { ReturnToMenu(); break; }
+                    if (!GP90TuningPanel.IsOpen && Input.GetKeyDown(KeyCode.Escape)) { ReturnToMenu(); break; }
 
                     // the original flow would now load scenes that are not part of this project
                     bool ended = state != "3" && state != "2" && state != "1" && state != "go" && state != "racing" && state != "skip?";
@@ -471,6 +481,25 @@ namespace GP90
             if (_mode == GameMode.HotLap) RemoveOpponents();
             ApplyModeRules();
             _raceManager.SendEvent("FINISHED"); // same as pressing start on the original title screen
+        }
+
+        // The pause menu's QUIT would load the full game's transition scene, which is not in this project.
+        // That sequence is switched off; reaching it returns to this game's menu instead.
+        private bool HandlePauseQuit()
+        {
+            if (_pauseMenu == null) return false;
+            // switch off the whole original quit sequence (pool reset, loading flag, transition effect, scene load)
+            if (!_pauseQuitPatched && _pauseMenu.Fsm.Initialized)
+                foreach (FsmState s in _pauseMenu.FsmStates)
+                    if ((s.Name == "challenge" || s.Name == "arcade") && s.Actions != null)
+                    {
+                        foreach (FsmStateAction a in s.Actions) a.Enabled = false;
+                        _pauseQuitPatched = true;
+                    }
+            string active = _pauseMenu.ActiveStateName;
+            if (active != "game_mode" && active != "challenge" && active != "arcade") return false;
+            ReturnToMenu();
+            return true;
         }
 
         // Hot Lap is driven on an empty track: stop the AI drivers and put their cars back in the pool.
@@ -687,7 +716,7 @@ namespace GP90
             Shadowed(new Rect(500f, 720f, 920f, 80f), hint, _hint, Color.white);
             if (_trackProblem.Length > 0) Shadowed(new Rect(500f, 795f, 920f, 60f), _trackProblem, _hint, new Color(1f, 0.4f, 0.3f));
             Shadowed(new Rect(500f, 860f, 920f, 80f),
-                "Menu: arrows + Enter (or mouse / gamepad)\nDrive: steer Left/Right   accelerate R   brake + drift E   pause Space   menu Esc",
+                "Menu: arrows + Enter (or mouse / gamepad)\nDrive: steer Left/Right   accelerate R   brake E   handbrake W   pause Space   car setup Q   menu Esc",
                 _hint, new Color(0.8f, 0.8f, 0.8f));
         }
 

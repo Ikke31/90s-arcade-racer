@@ -16,7 +16,12 @@ It turns the bonus stage into a small arcade racer with a menu, several modes an
   - **Hot Lap**: warm-up lap, then one timed lap on an empty track; best time saved per direction.
 - **Reverse** direction on every track.
 - **Extra tracks** with an automatic racing-line tracer that builds the AI line and lap triggers.
-- **Flow**: result screen at the finish, Esc back to the menu, Enter to restart.
+- **Flow**: result screen at the finish, Esc back to the menu, Enter to restart. Quit in the pause menu returns to this menu.
+- **Handling** rewritten in C# (replaces the stage's drive/steer/drift state machines), with two brake setups:
+  - **A: Drift brake**: one brake button; above drift speed, brake + steer drifts, and brake pressure sets the drift angle.
+  - **B: Brake + handbrake**: a normal brake that locks the wheels (and loses steering) if pressed too hard, and a handbrake for drifts.
+- **Car setup panel** (Q, pauses the race): switch setup and tune power, top speed, steering, grip, drift and brakes live; saved between sessions.
+- **Swapped car bodies** get steering, spinning wheels; broken drift-smoke particles are given a working smoke material.
 
 ## Files
 
@@ -27,6 +32,9 @@ It turns the bonus stage into a small arcade racer with a menu, several modes an
 | `Assets/GP90/GP90TrackData.cs` | Per-track data |
 | `Assets/GP90/GP90Centerline.cs` | Racing-line tracer for added tracks |
 | `Assets/GP90/Editor/GP90ContentBuilder.cs` | Editor menu **GP90 > Rebuild Added Tracks And Car**: builds track and car prefabs from models |
+| `Assets/GP90/GP90Car.cs` | Car controller, drift smoke fix, wheel rig for swapped bodies |
+| `Assets/GP90/GP90Tuning.cs` | Handling settings, presets and saving |
+| `Assets/GP90/GP90TuningPanel.cs` | In-race car setup panel (Q) |
 | `PROGRESS.md` | Development notes: what is done, what is untested, known quirks |
 
 ## Setup
@@ -42,8 +50,10 @@ It turns the bonus stage into a small arcade racer with a menu, several modes an
 |---|---|
 | Steer | Left / Right arrows |
 | Accelerate | R |
-| Brake / drift | E |
+| Brake (setup A: brake + drift) | E |
+| Handbrake (setup B) | W (pad: B) |
 | Pause | Space |
+| Car setup panel | Q |
 | Menu | Esc |
 
 See `PROGRESS.md` for the current state and known issues.
