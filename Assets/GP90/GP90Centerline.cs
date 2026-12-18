@@ -33,6 +33,54 @@ namespace GP90
             return max;
         }
 
+        /// <summary>
+        /// Uses a hand-drawn closed line instead of tracing: turned to run the way the track is driven, started
+        /// a little way past the start point (like the traced line), evenly spaced and put on the road.
+        /// </summary>
+        public static List<Vector3> FromLine(Collider road, IList<Vector3> drawn, Vector3 start, Vector3 direction, float s, out List<float> halfWidths)
+        {
+            halfWidths = new List<float>();
+            var raw = new List<Vector3>(drawn);
+            var line = new List<Vector3>();
+            if (raw.Count < 4) return line;
+            int n = raw.Count, near = 0;
+            for (int i = 1; i < n; i++)
+                if ((raw[i] - start).sqrMagnitude < (raw[near] - start).sqrMagnitude) near = i;
+            Vector3 along = raw[(near + 1) % n] - raw[(near - 1 + n) % n];
+            if (Vector3.Dot(new Vector3(along.x, 0f, along.z), direction) < 0f) { raw.Reverse(); near = n - 1 - near; }
+            var r = new List<Vector3>(n);
+            for (int i = 0; i < n; i++) r.Add(raw[(near + i) % n]);
+
+            var cumulative = new float[n + 1];
+            for (int i = 0; i < n; i++) cumulative[i + 1] = cumulative[i] + Vector3.Distance(r[i], r[(i + 1) % n]);
+            float total = cumulative[n];
+            int count = Mathf.Max(12, Mathf.RoundToInt(total / (22f * s)));
+            float offset = 80f * s;
+            int seg = 0;
+            for (int k = 0; k < count; k++)
+            {
+                float d = (offset + total * k / count) % total;
+                if (k == 0 || d < cumulative[seg]) seg = 0;
+                while (seg < n - 1 && cumulative[seg + 1] < d) seg++;
+                float t = Mathf.InverseLerp(cumulative[seg], cumulative[seg + 1], d);
+                Vector3 p = Vector3.Lerp(r[seg], r[(seg + 1) % n], t);
+                RaycastHit h;
+                if (road.Raycast(new Ray(p + Vector3.up * 20f * s, Vector3.down), out h, 40f * s)) p = h.point;
+                line.Add(p);
+            }
+            for (int k = 0; k < count; k++)
+            {
+                Vector3 dir = line[(k + 1) % count] - line[(k - 1 + count) % count];
+                dir.y = 0f;
+                Vector3 right = Vector3.Cross(Vector3.up, dir.normalized);
+                float cap = 8f * s;
+                float l = Mathf.Min(EdgeDistance(road, line[k], -right, 24f * s, 1.5f * s, s), cap);
+                float rr = Mathf.Min(EdgeDistance(road, line[k], right, 24f * s, 1.5f * s, s), cap);
+                halfWidths.Add((l + rr) * 0.5f);
+            }
+            return line;
+        }
+
         public static List<Vector3> Trace(Collider road, Vector3 start, Vector3 direction, float s, out List<float> halfWidths, out bool closed)
         {
             var raw = new List<Vector3>();

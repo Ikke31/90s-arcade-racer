@@ -46,6 +46,7 @@ namespace GP90
             new TrackDef("Island Circuit", "Bonus_9OsGP"),
             new TrackDef("Suzuka", "Bonus_9OsGP", "GP90Tracks/Suzuka", 1.5f, 3),
             new TrackDef("COTA", "Bonus_9OsGP", "GP90Tracks/COTA", 1.5f, 3),
+            new TrackDef("Daytona", "Bonus_9OsGP", "GP90Tracks/Daytona", 1f, 3),   // road is already ~24 m wide
         };
 
         public static readonly CarDef[] Cars =

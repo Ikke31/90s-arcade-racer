@@ -8,7 +8,7 @@ using UnityEngine.SceneManagement;
 
 namespace GP90
 {
-    public enum GameMode { Race, FreeRun, HotLap }
+    public enum GameMode { Race, FreeRun, HotLap, Practice }
 
     /// <summary>
     /// Menu and game-mode layer added on top of the original 90s GP bonus stage.
@@ -47,6 +47,9 @@ namespace GP90
         private string _trackProblem = "";
         private PlayMakerFSM _pauseMenu;
         private bool _pauseQuitPatched;
+        private CurvySpline _mainLine;
+        private GameObject _carObject, _lapLine;
+        private Transform _trackRoot;
 
         // --- hot lap ---
         private int _lastLapCount;
@@ -61,12 +64,13 @@ namespace GP90
         private const int RowCount = 5; // mode, track, direction, car, start
         private int _row;
         private float _axisRepeatAt;
-        private static readonly string[] ModeNames = { "RACE", "FREE RUN", "HOT LAP" };
+        private static readonly string[] ModeNames = { "RACE", "FREE RUN", "HOT LAP", "PRACTICE" };
         private static readonly string[] ModeHints =
         {
             "Race against the clock and the other cars.",
             "No timer and no lap limit. Just drive.",
             "Time attack on an empty track: one lap to get up to speed, then one timed lap.",
+            "Alone on the track, no timer, every lap timed. T: back on track  F: mark a spot  C: show walls.",
         };
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -103,7 +107,7 @@ namespace GP90
             Application.runInBackground = true;
             if (_prefsLoaded) return;
             _prefsLoaded = true;
-            _mode = (GameMode)Mathf.Clamp(PlayerPrefs.GetInt("GP90.mode", 0), 0, 2);
+            _mode = (GameMode)Mathf.Clamp(PlayerPrefs.GetInt("GP90.mode", 0), 0, ModeNames.Length - 1);
             _track = Mathf.Clamp(PlayerPrefs.GetInt("GP90.track", 0), 0, GP90Tracks.All.Length - 1);
             _reverse = PlayerPrefs.GetInt("GP90.reverse", 0) == 1;
             _car = Mathf.Clamp(PlayerPrefs.GetInt("GP90.car", 0), 0, GP90Tracks.Cars.Length - 1);
@@ -127,6 +131,8 @@ namespace GP90
             _lastLapCount = 0;
             _resultText = "";
             _trackProblem = "";
+            GP90Practice.Stop();
+            _trackRoot = null;
             _uiMapsDisabled = false;
 
             SetGlobalInt("game_mode", 2);          // 2 = "90s GP mode": no CRT frame, normal post-processing
@@ -149,8 +155,11 @@ namespace GP90
             _loadedCar = _car;
 
             GameObject car = FindObject(scene, "race_car_01");
+            _carObject = car;
+            _lapLine = FindObject(scene, "Player_lap_add_trigger");
             CurvySpline main;
             List<CurvySpline> splines = RaceSplines(scene, out main);
+            _mainLine = main;
             if (main != null)
             {
                 if (Track.Prefab != null) SetupAddedTrack(scene, splines, main, car);
@@ -278,6 +287,7 @@ namespace GP90
             if (intro != null) foreach (Camera c in intro.GetComponentsInChildren<Camera>(true)) c.enabled = false;
 
             GameObject track = Instantiate(prefab);
+            _trackRoot = track.transform;
             track.name = prefab.name;
             var data = track.GetComponent<GP90TrackData>();
             float s = Track.Scale;
@@ -290,7 +300,16 @@ namespace GP90
             Vector3 forward = Flat(track.transform.TransformDirection(data.spawnForward));
             List<float> halfWidths;
             bool closed;
-            List<Vector3> line = GP90Centerline.Trace(data.road, spawn, forward, s, out halfWidths, out closed);
+            List<Vector3> line;
+            if (data.aiLine != null && data.aiLine.Length >= 8)
+            {
+                // a racing line drawn in the track model ("AI track") is used as it is
+                var drawn = new List<Vector3>(data.aiLine.Length);
+                foreach (Vector3 p in data.aiLine) drawn.Add(track.transform.TransformPoint(p));
+                line = GP90Centerline.FromLine(data.road, drawn, spawn, forward, s, out halfWidths);
+                closed = line.Count >= 12;
+            }
+            else line = GP90Centerline.Trace(data.road, spawn, forward, s, out halfWidths, out closed);
             if (!closed || line.Count < 12)
             {
                 _trackProblem = "Could not trace a closed lap on " + Track.DisplayName + " (" + line.Count + " points).";
@@ -307,7 +326,11 @@ namespace GP90
                 {
                     Vector3 tangent = Flat(line[(i + 1) % line.Count] - line[(i - 1 + line.Count) % line.Count]);
                     float offset = lane * Mathf.Clamp(halfWidths[i] * 0.5f, 1.5f * s, 6f * s);
-                    pts[i] = line[i] + Vector3.Cross(Vector3.up, tangent) * offset + Vector3.up * lineAboveRoad;
+                    Vector3 p = line[i] + Vector3.Cross(Vector3.up, tangent) * offset;
+                    // on a banked road the side lanes are higher or lower than the centre: follow the surface
+                    RaycastHit hit;
+                    if (lane != 0f && data.road.Raycast(new Ray(p + Vector3.up * 10f * s, Vector3.down), out hit, 20f * s)) p = hit.point;
+                    pts[i] = p + Vector3.up * lineAboveRoad;
                 }
                 splines[k].Clear(false);
                 splines[k].Add(pts, Space.World);
@@ -478,7 +501,10 @@ namespace GP90
             SetUiMaps(true);
             _phase = Phase.Starting;
             if (_menuCamera != null) Destroy(_menuCamera);
-            if (_mode == GameMode.HotLap) RemoveOpponents();
+            if (_mode == GameMode.HotLap || _mode == GameMode.Practice) RemoveOpponents();
+            if (_mode == GameMode.Practice && _mainLine != null && _carObject != null)
+                GP90Practice.Begin(gameObject, _mainLine, _lapLine != null ? _lapLine.transform : null, _trackRoot, _carObject.transform,
+                                   Track.DisplayName + (_reverse ? " reverse" : ""), BestKey(_track, _reverse));
             ApplyModeRules();
             _raceManager.SendEvent("FINISHED"); // same as pressing start on the original title screen
         }
@@ -630,7 +656,7 @@ namespace GP90
 
         private void ChangeValue(int delta)
         {
-            if (_row == 0) _mode = (GameMode)(((int)_mode + delta + 3) % 3);
+            if (_row == 0) _mode = (GameMode)(((int)_mode + delta + ModeNames.Length) % ModeNames.Length);
             else if (_row == 1) _track = (_track + delta + GP90Tracks.All.Length) % GP90Tracks.All.Length;
             else if (_row == 2) _reverse = !_reverse;
             else if (_row == 3) _car = (_car + delta + GP90Tracks.Cars.Length) % GP90Tracks.Cars.Length;
@@ -712,7 +738,7 @@ namespace GP90
 
             string hint = ModeHints[(int)_mode];
             if (_mode == GameMode.Race) hint += "  " + Track.RaceLaps + " laps.";
-            if (_mode == GameMode.HotLap) hint += "\nBest: " + FormatTime(PlayerPrefs.GetFloat(BestKey(_track, _reverse), -1f));
+            if (_mode == GameMode.HotLap || _mode == GameMode.Practice) hint += "\nBest: " + FormatTime(PlayerPrefs.GetFloat(BestKey(_track, _reverse), -1f));
             Shadowed(new Rect(500f, 720f, 920f, 80f), hint, _hint, Color.white);
             if (_trackProblem.Length > 0) Shadowed(new Rect(500f, 795f, 920f, 60f), _trackProblem, _hint, new Color(1f, 0.4f, 0.3f));
             Shadowed(new Rect(500f, 860f, 920f, 80f),

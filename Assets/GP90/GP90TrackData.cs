@@ -8,5 +8,6 @@ namespace GP90
         public MeshCollider road;
         public Vector3 spawnPosition;   // a point on the main straight, in the prefab's own space
         public Vector3 spawnForward;    // driving direction there
+        public Vector3[] aiLine;        // optional hand-drawn racing line ("AI track" curve), in the prefab's own space
     }
 }

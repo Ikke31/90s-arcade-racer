@@ -1,8 +1,46 @@
 # GP90s_Demo — progress notes
 
-Last session: 2026-12-17 (project clean-up, new car handling, car setup panel, fixes).
+Last session: 2026-12-18 (Daytona track added with full colliders, Windows build).
 Unity 6000.3.16f1. Project: `D:\Ripping\GP90s_Demo` (the 90s GP scene split out of the full game).
 Code repository: https://github.com/Ikke31/90s-arcade-racer (code and docs only, no game assets).
+
+## 2026-12-18 session: Daytona track
+
+- Source: `Assets/GP90/Models/Daytona track.blend` (ripped model: ~6,300 small meshes, 279 unnamed materials m0..m278,
+  packed textures, mixed face winding, 743 exact duplicate meshes). Lap ~1,540 m, banked turns up to ~9 m, pit lane.
+- `Tools/daytona_blender_build.py` (headless Blender 3.4, never saves the .blend) writes to `Assets/GP90/Models/Daytona/`:
+  - `Daytona.glb`: visuals, duplicates removed, down-facing flats turned up (materials are also made double-sided in Unity).
+  - `Daytona_colliders.glb`: Road (asphalt m104/m109/m110/m111 + painted inserts), Pit (pit lane, kept out of the
+    racing-line trace), Offroad (flat opaque ground, tag sand), Wall (model walls standing on drivable ground + a
+    40 m perimeter round the drivable area, all as thin two-sided slabs: the model's walls face away from the track and
+    PhysX pushed cars through them), WallAI (see below), Spawn/SpawnAhead markers, optional AI line markers.
+  - `--` args: output folder, optional debug json, `colliders-only` (skips the slow visual export, ~20 s instead of ~7 min).
+- WallAI: the AI bodies (layer enemy) ignore Default walls and get no corner triggers on added tracks, so at ~300 km/h
+  they were launched off the banking and fell out of the world. A tall invisible barrier on layer 21 (player_parent:
+  collides with enemy, not with the player) encloses the asphalt plus up to 6 m of level ground beside it (never across
+  a drop or a model wall). A barrier exactly at the road edge made AI cars stall on the inside of corners; one round the
+  whole drivable area let them land on the lake shore and fall out.
+- Racing line: lane points on banked roads now follow the surface (`GP90Game.SetupAddedTrack`).
+- Optional hand-drawn AI line: a closed curve named `AI track` in the .blend (driving direction, flat is fine) is exported
+  as markers AI_000.. and used instead of the tracer (`GP90Centerline.FromLine`, `GP90TrackData.aiLine`).
+- Content builder: **GP90 > Rebuild Daytona Only**; Daytona in `GP90Tracks` at scale 1 (road is already ~24 m wide), 3 laps.
+- New mode **PRACTICE** (`GP90Practice.cs`): empty track, no timer, laps timed from progress along the racing line
+  (not the original counter, so no lap-10 limit; laps with a reset or a wrong-way crossing are not timed), best lap
+  shared with Hot Lap. T back on track, F mark spot (screenshot + Blender X/Y/Z in `GP90_track_notes/notes.txt`),
+  C show collision walls (tag "wall") in red. Scripted check: reset, wall view and marking work on Daytona.
+- Windows build: **GP90 > Build Windows Player** -> `D:/Ripping/GP90s_Demo_Build/GP90s_Demo.exe`.
+- Unity also imports the .blend itself (unused); harmless.
+
+### Tested (scripted play mode, Race, normal direction)
+- Racing line traces a closed 1,537 m lap. Grid on the start straight, cars on the road (screenshots checked).
+- 48 player-layer spheres fired sideways at 45 m/s into both walls at 24 points round the lap: all stay inside.
+- 19 AI cars for 155 s: all keep going (8.6-9.1 km each), none stuck, none off the track surface.
+
+### Not checked yet
+- Driving it yourself; Reverse, Free Run and Hot Lap on Daytona; the drawn AI line (not drawn yet).
+- The Windows build: the first build compiles all shader variants and took over 20 minutes; it was stopped
+  unfinished. Practice HUD only checked in code, not on screen.
+- AI still hops at the start of the south-west banking (contained by the barrier).
 
 ## 2026-12-17 session
 
@@ -102,6 +140,8 @@ Code repository: https://github.com/Ikke31/90s-arcade-racer (code and docs only,
 Steer Left/Right arrows · Accelerate R · Brake E (setup A: brake + drift) · Handbrake W / pad B (setup B) · Pause Space · Car setup Q · Menu Esc
 
 ## Next steps
+
+0. Draw the `AI track` curve in the Daytona .blend, rerun the Blender script and **Rebuild Daytona Only**.
 
 1. Try the car setup panel with real keys and mouse; tune the handling defaults.
 2. Check the F40 wheels and the new drift smoke by eye.

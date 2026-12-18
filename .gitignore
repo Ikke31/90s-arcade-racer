@@ -14,3 +14,6 @@
 /Assets/GP90/Editor/*
 !/Assets/GP90/Editor/*.cs
 !/Assets/GP90/Editor/*.cs.meta
+!/Tools/
+/Tools/*
+!/Tools/*.py

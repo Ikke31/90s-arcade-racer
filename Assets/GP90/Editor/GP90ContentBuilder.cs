@@ -20,13 +20,83 @@ namespace GP90.EditorTools
         {
             BuildTrack("Suzuka", Root + "/Models/Suzuka/suzuka.glb", new Vector3(-502.7379f, 4.991288f, 174.12726f), Quaternion.identity);
             BuildTrack("COTA", Root + "/Models/COTA/cota.fbx", new Vector3(-849.2514f, 10.290645f, -505.86746f), new Quaternion(0f, 0.6051143f, 0f, 0.79613864f));
+            BuildDaytona();
             BuildCar("F40", Root + "/Models/F40/f40.glb", new Quaternion(0f, 0.70710678f, 0.70710678f, 0f));
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
             Debug.Log("[GP90] Content build finished.");
         }
 
-        private static void BuildTrack(string name, string modelPath, Vector3 spawn, Quaternion spawnRotation)
+        // Daytona comes from a ripped .blend. Its colliders and start point are made in Blender
+        // (Tools/daytona_blender_build.py) and exported next to the visual model as Daytona_colliders.glb:
+        // meshes Road / Pit / Offroad / Wall / WallAI and two markers, Spawn and SpawnAhead (the driving direction).
+        [MenuItem("GP90/Rebuild Daytona Only")]
+        public static void BuildDaytona()
+        {
+            Vector3 spawn, ahead;
+            Vector3[] aiLine;
+            if (!ExtractColliders("Daytona", Root + "/Models/Daytona/Daytona_colliders.glb", out spawn, out ahead, out aiLine)) return;
+            BuildTrack("Daytona", Root + "/Models/Daytona/Daytona.glb", spawn, Quaternion.LookRotation(ahead - spawn), true, aiLine);
+            AssetDatabase.SaveAssets();
+        }
+
+        // Bakes each collider mesh of the model into Generated/<track>/<track>_<Kind>Collider.asset, in the
+        // model's own space (the same space as the visual model, which is exported from the same scene).
+        private static bool ExtractColliders(string track, string modelPath, out Vector3 spawn, out Vector3 ahead, out Vector3[] aiLine)
+        {
+            spawn = ahead = Vector3.zero;
+            aiLine = null;
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            if (model == null) { Debug.LogError("[GP90] Collider model not found: " + modelPath); return false; }
+            var inst = Object.Instantiate(model);
+            inst.transform.position = Vector3.zero;
+            inst.transform.rotation = Quaternion.identity;
+            inst.transform.localScale = Vector3.one;
+            string folder = Root + "/Generated/" + track;
+            Directory.CreateDirectory(folder);
+            bool ok = true;
+            foreach (string kind in new[] { "Road", "Pit", "Offroad", "Wall", "WallAI" })
+            {
+                MeshFilter mf = null;
+                foreach (MeshFilter f in inst.GetComponentsInChildren<MeshFilter>(true))
+                    if (f.name == kind || f.sharedMesh != null && f.sharedMesh.name == kind) { mf = f; break; }
+                if (mf == null) { Debug.LogError("[GP90] " + modelPath + " has no " + kind + " mesh"); ok = false; continue; }
+                Matrix4x4 m = mf.transform.localToWorldMatrix;
+                Mesh src = mf.sharedMesh;
+                var verts = src.vertices;
+                for (int i = 0; i < verts.Length; i++) verts[i] = m.MultiplyPoint3x4(verts[i]);
+                var mesh = new Mesh { name = track + "_" + kind + "Collider", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                mesh.vertices = verts;
+                mesh.triangles = src.triangles;
+                mesh.RecalculateBounds();
+                mesh.RecalculateNormals();
+                string path = folder + "/" + track + "_" + kind + "Collider.asset";
+                AssetDatabase.DeleteAsset(path);
+                AssetDatabase.CreateAsset(mesh, path);
+            }
+            Transform s = FindDeep(inst.transform, "Spawn"), a = FindDeep(inst.transform, "SpawnAhead");
+            if (s == null || a == null) { Debug.LogError("[GP90] " + modelPath + " has no Spawn/SpawnAhead markers"); ok = false; }
+            else { spawn = s.position; ahead = a.position; }
+            // optional hand-drawn racing line: markers AI_000, AI_001, ... in driving order
+            var marks = new List<Transform>();
+            foreach (Transform t in inst.GetComponentsInChildren<Transform>(true))
+                if (t.name.StartsWith("AI_") && t.name.Length > 3 && char.IsDigit(t.name[3])) marks.Add(t);
+            marks.Sort((x, y) => string.CompareOrdinal(x.name, y.name));
+            if (marks.Count >= 8) aiLine = marks.ConvertAll(t => t.position).ToArray();
+            Object.DestroyImmediate(inst);
+            Debug.Log("[GP90] Colliders for " + track + ": spawn " + spawn.ToString("0.0") + " ahead " + ahead.ToString("0.0")
+                      + (aiLine != null ? ", drawn AI line with " + aiLine.Length + " points" : ", no drawn AI line (the line is traced)"));
+            return ok;
+        }
+
+        private static Transform FindDeep(Transform t, string name)
+        {
+            if (t.name == name) return t;
+            foreach (Transform c in t) { Transform r = FindDeep(c, name); if (r != null) return r; }
+            return null;
+        }
+
+        private static void BuildTrack(string name, string modelPath, Vector3 spawn, Quaternion spawnRotation, bool doubleSided = false, Vector3[] aiLine = null)
         {
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
             if (model == null) { Debug.LogError("[GP90] Track model not found: " + modelPath); return; }
@@ -36,14 +106,20 @@ namespace GP90.EditorTools
             visual.name = "Visual";
             visual.transform.SetParent(root.transform, false);
             if (modelPath.ToLowerInvariant().EndsWith(".fbx")) AssignFbxMaterials(visual, modelPath);
-            int converted = ConvertMaterials(visual, name, false);
+            int converted = ConvertMaterials(visual, name, false, doubleSided);
 
             var data = root.AddComponent<GP90TrackData>();
             data.spawnPosition = spawn;
             data.spawnForward = spawnRotation * Vector3.forward;
+            data.aiLine = aiLine;
             data.road = AddCollider(root, name, "Road", 11, "Untagged");      // layer 11 = ground, as on the original track
+            AddCollider(root, name, "Pit", 11, "Untagged", true);              // drivable, but not traced for the racing line
             AddCollider(root, name, "Offroad", 11, "sand");
             AddCollider(root, name, "Wall", 0, "wall");
+            // The AI cars' bodies (layer "enemy") ignore walls on Default and do not brake for corners on added
+            // tracks, so they would run wide off the road. An optional tall barrier round the asphalt on layer 21
+            // ("player_parent": collides with "enemy" but not with the player's body) keeps them on it.
+            AddCollider(root, name, "WallAI", 21, "Untagged", true);
 
             Directory.CreateDirectory(Root + "/Resources/GP90Tracks");
             PrefabUtility.SaveAsPrefabAsset(root, Root + "/Resources/GP90Tracks/" + name + ".prefab");
@@ -51,10 +127,10 @@ namespace GP90.EditorTools
             Debug.Log("[GP90] Built track " + name + " (" + converted + " materials converted)");
         }
 
-        private static MeshCollider AddCollider(GameObject root, string track, string kind, int layer, string tag)
+        private static MeshCollider AddCollider(GameObject root, string track, string kind, int layer, string tag, bool optional = false)
         {
             var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(Root + "/Generated/" + track + "/" + track + "_" + kind + "Collider.asset");
-            if (mesh == null) { Debug.LogWarning("[GP90] No " + kind + " collider mesh for " + track); return null; }
+            if (mesh == null) { if (!optional) Debug.LogWarning("[GP90] No " + kind + " collider mesh for " + track); return null; }
             var go = new GameObject(kind);
             go.transform.SetParent(root.transform, false);
             go.layer = layer;
@@ -144,7 +220,7 @@ namespace GP90.EditorTools
         private static readonly string[] ColorProps = { "_BaseColor", "baseColorFactor", "_Color" };
         private static readonly string[] CutoutHints = { "tree", "fence", "crowd", "bush", "shrub", "net", "flag", "people", "spectator", "grate", "wire", "leaf", "foliage", "plant", "alpha", "grassoutter", "rail", "branding" };
 
-        private static int ConvertMaterials(GameObject visual, string name, bool car)
+        private static int ConvertMaterials(GameObject visual, string name, bool car, bool doubleSided = false)
         {
             string folder = Root + "/Generated/" + name + "/Materials";
             if (AssetDatabase.IsValidFolder(folder)) AssetDatabase.DeleteAsset(folder);
@@ -165,6 +241,7 @@ namespace GP90.EditorTools
                     if (!map.TryGetValue(src, out dst))
                     {
                         dst = Convert(src, shader, car);
+                        if (doubleSided) dst.SetFloat("_Cull", 0f); // ripped meshes: walls and props have mixed winding
                         string file = string.Join("_", src.name.Split(Path.GetInvalidFileNameChars()));
                         if (file.Length == 0) file = "material";
                         string unique = file;
